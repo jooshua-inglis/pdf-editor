@@ -22,6 +22,32 @@ function filesFromDropEvent(event: React.DragEvent<HTMLDivElement>) {
     return files
 }
 
+function isImageFile(file: File) {
+    return file.type === 'image/png' || file.type === 'image/jpeg'
+}
+
+function isPdfFile(file: File) {
+    return file.type === 'application/pdf'
+}
+
+// Treat image pixels as 96dpi and convert to pdf points (72dpi) so the
+// generated page matches the image's aspect ratio with no borders.
+const POINTS_PER_PIXEL = 0.75
+
+async function imageToPdfBytes(file: File): Promise<Uint8Array> {
+    const imageBytes = await getByteArray(file)
+    const pdfDoc = await PDFDocument.create()
+    const image = file.type === 'image/png' ? await pdfDoc.embedPng(imageBytes) : await pdfDoc.embedJpg(imageBytes)
+
+    const width = image.width * POINTS_PER_PIXEL
+    const height = image.height * POINTS_PER_PIXEL
+
+    const page = pdfDoc.addPage([width, height])
+    page.drawImage(image, { x: 0, y: 0, width, height })
+
+    return pdfDoc.save()
+}
+
 async function extractPdfRenderers(data: Uint8Array) {
     const pdf = await getDocument(data).promise
 
@@ -66,6 +92,8 @@ function saveData(typedArray: Uint8Array, fileName: string) {
 function openFilePicker() {
     const input = document.createElement('input')
     input.type = 'file'
+    input.accept = 'application/pdf,image/png,image/jpeg'
+    input.multiple = true
     input.click()
     return new Promise<File[]>((resolve, reject) => {
         input.onchange = () => {
@@ -120,10 +148,16 @@ export default function Home() {
         const newPages: PageData[] = []
         await Promise.all(
             files.map(async (file) => {
-                const fileReader = new FileReader()
-                fileReader.readAsDataURL(file)
+                let pdfData: Uint8Array
+                if (isImageFile(file)) {
+                    pdfData = await imageToPdfBytes(file)
+                } else if (isPdfFile(file)) {
+                    pdfData = await getByteArray(file)
+                } else {
+                    console.error(`Unsupported file type: ${file.type || file.name}`)
+                    return
+                }
 
-                const pdfData = await getByteArray(file)
                 const pageRenderers = await extractPdfRenderers(pdfData)
 
                 const pdfDoc = await PDFDocument.load(pdfData)
